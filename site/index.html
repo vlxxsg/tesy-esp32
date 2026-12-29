@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tesy-esp32 installer</title>
+  <meta name="description" content="Install the tesy-esp32 firmware on an ESP32-C3 from your browser.">
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px; line-height: 1.5; color: #1b1f24; }
+    h1 { margin-bottom: 0; }
+    .sub { color: #57606a; margin-top: 4px; }
+    .box { border: 1px solid #d0d7de; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }
+    .warn { border-color: #d29922; background: #fff8c5; }
+    esp-web-install-button button, .btn { font-size: 18px; padding: 12px 24px; border-radius: 8px; border: 0;
+      background: #1f6feb; color: #fff; cursor: pointer; }
+    code { background: #f6f8fa; padding: 1px 5px; border-radius: 4px; }
+    a { color: #0969da; }
+  </style>
+</head>
+<body>
+  <h1>tesy-esp32</h1>
+  <p class="sub">Open Wi-Fi module firmware for TESY BelliSlimo water heaters, on an ESP32-C3.</p>
+
+  <div class="box warn">
+    <b>Before you start:</b> connect the ESP32-C3 to this computer with a USB cable
+    <b>while it is NOT wired to the heater</b>. Never connect USB and the heater at the same time.
+  </div>
+
+  <div class="box">
+    <p><b>1. Install</b> &mdash; plug in the board and press the button. Pick the board's port in the list.</p>
+    <esp-web-install-button manifest="firmware/manifest.json">
+      <button slot="activate" class="btn">Install tesy-esp32</button>
+      <span slot="unsupported">Your browser can't do this. Use <b>Chrome or Edge</b> on a computer, or Chrome
+        on an Android phone (they support Web Serial). Safari and iPhone/iPad are not supported.</span>
+      <span slot="not-allowed">This page must be opened over https:// to install firmware.</span>
+    </esp-web-install-button>
+    <p><small>A new install erases the board's settings (Wi-Fi). To update a working device and keep its
+      settings, use a Wi-Fi (OTA) update instead &mdash; see the README.</small></p>
+  </div>
+
+  <div class="box">
+    <p><b>2. Wire it to the heater</b> (heater unplugged from the mains): see the
+      <a href="https://github.com/vlxxsg/tesy-esp32/blob/main/docs/hardware.md">wiring guide</a>.</p>
+    <p><b>3. Connect it to your Wi-Fi</b> with your phone: join the network <code>tesy-esp32-XXXX</code>
+      (password <code>tesyesp32</code>). The setup page opens by itself; if not, open
+      <code>http://192.168.4.1</code>.</p>
+    <p><b>4. Add it to Home Assistant</b> with the <b>Tesy</b> integration (HACS), using the IP address shown on
+      the setup page: <a href="https://github.com/vlxxsg/tesy-esp32/blob/main/docs/home-assistant.md">guide</a>.</p>
+  </div>
+
+  <p><a href="https://github.com/vlxxsg/tesy-esp32">Project on GitHub</a> &middot;
+    <a href="https://github.com/sponsors/vlxxsg">Support the project</a> &middot;
+    Not affiliated with TESY.</p>
+</body>
+</html>

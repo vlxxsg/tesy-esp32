@@ -1,0 +1,7 @@
+.pio/
+.vscode/
+__pycache__/
+.pytest_cache/
+.superpowers/
+*.bin
+site/firmware/
