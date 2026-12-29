@@ -52,5 +52,13 @@
   <p><a href="https://github.com/vlxxsg/tesy-esp32">Project on GitHub</a> &middot;
     <a href="https://github.com/sponsors/vlxxsg">Support the project</a> &middot;
     Not affiliated with TESY.</p>
+  <p><small>Clicks on Install are counted anonymously: the page fetches a small file from the jsDelivr CDN,
+    whose public statistics show how often it was fetched. No cookies, nothing about you or your device.</small></p>
+  <script>
+    document.querySelector('esp-web-install-button .btn').addEventListener('click', () => {
+      fetch('https://cdn.jsdelivr.net/gh/vlxxsg/tesy-esp32@v1.0.1/site/count/install.txt',
+        { cache: 'no-store', mode: 'no-cors' }).catch(() => {});
+    });
+  </script>
 </body>
 </html>
