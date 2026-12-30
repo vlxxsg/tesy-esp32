@@ -1,0 +1,87 @@
+/* Shared style of the module's pages. At build time tools/embed_web.py puts this file in place of
+   <link rel="stylesheet" href="neu.css"> (the module sends one file per page).
+   "One light" style after the Neu library (MIT, neu.beyondtheinnovation.com): light from 315 deg (top left),
+   shadow = offset (-sin a*d, cos a*d), blur 2*d, a light highlight on the opposite side.
+   Values are precomputed fixed colours (no oklch(from ...) or sin() in calc), so older phones work too. */
+:root{
+  --bg:#e2e5e8;
+  --ink:#1d2126;
+  --ink2:#575d65;
+  --line:#c9cdd2;
+  --sd:rgba(163,170,179,.62);   /* shadow (dark side) */
+  --sl:rgba(255,255,255,.85);   /* highlight (light side) */
+  --glint:rgba(255,255,255,0);
+  --well:#dcdfe3;               /* bottom of a pressed-in area */
+  --blue:#1f66e5;--blue2:#1652c2;--blue-ink:#fff;
+  --red:#d3172b;--red2:#ad0f20;
+  --green:#14934a;--amber:#d98a00;--amber-ink:#8a5200;--err:#c4132a;
+  --r:22px;
+  --raise:8px 8px 18px var(--sd),-8px -8px 18px var(--sl);
+  --raise-sm:4px 4px 9px var(--sd),-4px -4px 9px var(--sl);
+  --press:inset 6px 6px 12px var(--sd),inset -6px -6px 12px var(--sl);
+  --press-sm:inset 3px 3px 6px var(--sd),inset -3px -3px 6px var(--sl);
+  color-scheme:light dark;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#1c232c;
+  --ink:#eef1f5;--ink2:#a7afba;--line:#2e3742;
+  --sd:rgba(5,7,10,.62);--sl:rgba(66,76,89,.42);--glint:rgba(255,255,255,.07);
+  --well:#192028;
+  --blue:#2f7cf6;--blue2:#1d5fd6;
+  --red:#e5323f;--red2:#b81d2a;
+  --green:#30d158;--amber:#ffa60a;--amber-ink:#ffbf47;--err:#ff5a5f;
+}}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%;background:var(--bg)}
+body{font:17px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);
+  -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;
+  padding:max(12px,env(safe-area-inset-top)) 18px max(16px,env(safe-area-inset-bottom))}
+button,input{font:inherit;color:inherit;border:0;background:none}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+::selection{background:var(--blue);color:#fff}
+
+/* shapes */
+.raised{background:var(--bg);border-radius:var(--r);box-shadow:var(--raise),inset 1px 1px 0 var(--glint)}
+.well{background:var(--well);border-radius:16px;box-shadow:var(--press)}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:10px;min-height:52px}
+.brand{font-size:20px;font-weight:750;letter-spacing:-.02em}
+.back{display:inline-flex;align-items:center;gap:4px;min-height:46px;padding:0 16px 0 10px;border-radius:23px;
+  color:var(--blue);font-weight:600;text-decoration:none;background:var(--bg);box-shadow:var(--raise-sm)}
+.back:active{box-shadow:var(--press-sm)}
+
+/* LED in a socket */
+.led{flex:none;width:14px;height:14px;border-radius:50%;background:var(--line);
+  box-shadow:inset 1px 1px 2px rgba(0,0,0,.35),0 0 0 3px var(--well),1px 1px 0 3px var(--sl)}
+[data-k=ok] .led,.led[data-k=ok]{background:radial-gradient(circle at 35% 35%,#7dffa8,var(--green) 60%);box-shadow:0 0 10px var(--green),0 0 0 3px var(--well)}
+[data-k=move] .led,.led[data-k=move]{background:radial-gradient(circle at 35% 35%,#ffe08a,var(--amber) 60%);box-shadow:0 0 10px var(--amber),0 0 0 3px var(--well);animation:pulse 1.2s ease-in-out infinite}
+[data-k=warn] .led,[data-k=err] .led,.led[data-k=warn],.led[data-k=err]{background:radial-gradient(circle at 35% 35%,#ff9aa2,var(--red) 60%);box-shadow:0 0 10px var(--red),0 0 0 3px var(--well)}
+@keyframes pulse{50%{opacity:.45}}
+
+/* main button: raised, sinks when pressed; disabled = pressed in */
+.btn{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:62px;border-radius:20px;
+  font-size:19px;font-weight:650;letter-spacing:-.01em;color:var(--blue-ink);text-decoration:none;
+  background:linear-gradient(145deg,var(--blue),var(--blue2));
+  box-shadow:var(--raise),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -2px 0 rgba(0,0,0,.14);
+  transition:box-shadow .14s ease-out,transform .14s ease-out}
+.btn:active{transform:translateY(1px);
+  box-shadow:inset 5px 5px 12px rgba(0,0,0,.30),inset -3px -3px 8px rgba(255,255,255,.14),2px 2px 5px var(--sd)}
+.btn:disabled{color:var(--ink2);background:var(--well);box-shadow:var(--press);transform:none;cursor:default}
+.btn svg{flex:none}
+.spin{width:20px;height:20px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(1turn)}}
+
+/* secondary buttons (chip) */
+.chip{min-height:42px;padding:0 16px;border-radius:21px;font-size:15px;font-weight:600;background:var(--bg);box-shadow:var(--raise-sm);transition:box-shadow .14s}
+.chip:active{box-shadow:var(--press-sm)}
+
+/* secondary button in the background colour, and an error message */
+.btn.sec{color:var(--ink);background:var(--bg);box-shadow:var(--raise),inset 1px 1px 0 var(--glint)}
+.btn.sec:active{box-shadow:var(--press)}
+.alert{font-size:17px;font-weight:650;color:var(--err);background:var(--well);box-shadow:var(--press-sm);border-radius:14px;padding:10px 14px}
+.alert[hidden]{display:none}
+footer{text-align:center;font-size:13px;color:var(--ink2);line-height:1.5}
+footer a{color:var(--blue)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

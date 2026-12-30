@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#e2e5e8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c232c" media="(prefers-color-scheme: dark)">
+<title>tesy-esp32</title>
+<link rel="stylesheet" href="neu.css">
+<style>
+main{max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.card{padding:22px 20px;display:flex;flex-direction:column;gap:16px}
+#body{display:flex;flex-direction:column;gap:16px}
+#body:empty{display:none}
+.prog{font-size:15px;font-weight:650;color:var(--ink2)}
+.prog:empty,.say:empty,.hint:empty{display:none}
+h2{font-size:26px;line-height:1.2;font-weight:760;letter-spacing:-.02em;overflow-wrap:anywhere}
+.say{font-size:18px;line-height:1.4;color:var(--ink2);overflow-wrap:anywhere}
+.hint{font-size:15px;line-height:1.4;color:var(--ink2);overflow-wrap:anywhere}
+.wait{display:flex;align-items:center;gap:14px;font-size:18px;color:var(--ink2)}
+.wait .spin{color:var(--blue)}
+.big{flex-direction:column;justify-content:center;padding:18px 0 6px;text-align:center}
+.big .spin{width:56px;height:56px;border-width:6px}
+.list{display:flex;flex-direction:column;gap:12px}
+.net{display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:0 16px;border-radius:18px;text-align:left;
+  font-size:18px;font-weight:600;background:var(--bg);box-shadow:var(--raise-sm);transition:box-shadow .14s}
+.net:active{box-shadow:var(--press-sm)}
+.net .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.net svg{flex:none;color:var(--ink2)}
+.bars rect{fill:var(--line)}
+.bars rect.on{fill:var(--ink)}
+.chips{display:flex;gap:12px;flex-wrap:wrap}
+.chip:disabled{color:var(--ink2);box-shadow:var(--press-sm);background:var(--well);cursor:default}
+.field{display:flex;flex-direction:column;gap:8px;font-size:15px;font-weight:650;color:var(--ink2)}
+.field input{width:100%;min-height:56px;padding:0 16px;border-radius:16px;font-size:18px;font-weight:500;color:var(--ink);
+  background:var(--well);box-shadow:var(--press-sm)}
+.check{display:flex;align-items:center;gap:10px;font-size:16px;color:var(--ink2);min-height:40px}
+.check input{width:22px;height:22px;accent-color:var(--blue)}
+form{display:flex;flex-direction:column;gap:16px}
+.btns{display:flex;flex-direction:column;gap:14px}
+.ipbox{display:flex;align-items:center;gap:12px;padding:14px 14px 14px 18px}
+.ip{flex:1;min-width:0;font-size:28px;font-weight:760;letter-spacing:-.01em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rows{display:flex;flex-direction:column}
+.row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:11px 0;border-bottom:1px solid var(--line);font-size:17px}
+.row:last-child{border-bottom:0}
+.row .k{color:var(--ink2)}
+.row .v{font-weight:650;text-align:right;overflow-wrap:anywhere;display:flex;align-items:center;gap:8px}
+.ok{color:var(--green)}
+</style>
+</head>
+<body>
+<main>
+  <header class="top"><span class="led" id="led"></span><h1 class="brand" id="host">tesy-esp32</h1></header>
+  <section class="card raised" aria-live="polite">
+    <p class="prog" id="prog"></p>
+    <h2 id="title">Loading…</h2>
+    <p class="say" id="say"></p>
+    <div id="body"></div>
+    <p class="alert" id="alert" role="alert" hidden></p>
+    <div class="btns" id="btns"></div>
+  </section>
+  <footer id="foot"></footer>
+</main>
+<script>
+(function(){
+'use strict';
+var $=function(i){return document.getElementById(i)};
+var NS='http://www.w3.org/2000/svg';
+var LOCK='<svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-label="secured"><rect x="2" y="8" width="12" height="9" rx="2"/><path d="M5 8V5.5a3 3 0 0 1 6 0V8"/></svg>';
+var st=null;            // last /wifi/status
+var view='load';        // load | status | pick | pass | other | join | done
+var fails=0, timer=null;
+var nets=null, scanWant=false, scanN0=-1;
+var pick=null;          // {s: ssid, l: 1 secured / 0 open, manual: true for "Other network"}
+var join={seq:0,t0:0,k:'',sent:false,res:''};
+var err='';
+
+// ---- requests: one at a time, 8 s timeout, form-encoded POST
+var q=[], active=false;
+function req(method,url,form,cb){q.push([method,url,form,cb]);pump()}
+function pump(){
+  if(active||!q.length)return;
+  active=true;
+  var r=q.shift(),x=new XMLHttpRequest(),done=false;
+  function fin(code,data){if(done)return;done=true;active=false;r[3](code,data);pump()}
+  x.open(r[0],r[1],true);
+  x.timeout=8000;
+  x.onload=function(){var d=null;try{d=JSON.parse(x.responseText)}catch(e){}fin(x.status,d)};
+  x.onerror=x.ontimeout=x.onabort=function(){fin(0,null)};
+  if(r[2]){
+    var p=[];for(var k in r[2])p.push(encodeURIComponent(k)+'='+encodeURIComponent(r[2][k]));
+    x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.send(p.join('&'));
+  }else x.send();
+}
+
+// ---- small DOM helpers (data only ever goes through textContent)
+function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function button(label,cls,fn){var b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b}
+function bars(r){
+  var n=r>=-55?4:r>=-67?3:r>=-75?2:1,s=document.createElementNS(NS,'svg');
+  s.setAttribute('class','bars');s.setAttribute('width','22');s.setAttribute('height','18');s.setAttribute('viewBox','0 0 22 18');
+  s.setAttribute('role','img');s.setAttribute('aria-label','signal '+n+' of 4');
+  for(var i=0;i<4;i++){var h=4.5+i*4.5,b=document.createElementNS(NS,'rect');
+    b.setAttribute('x',String(i*6));b.setAttribute('y',String(18-h));b.setAttribute('width','4');b.setAttribute('height',String(h));b.setAttribute('rx','1');
+    if(i<n)b.setAttribute('class','on');s.appendChild(b)}
+  return s;
+}
+function row(k,v){var r=el('div','row');r.appendChild(el('span','k',k));var e=el('span','v');
+  if(typeof v==='string')e.textContent=v;else e.appendChild(v);r.appendChild(e);return r}
+function copy(text,btn){
+  function ok(){btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy'},1500)}
+  function old(){var t=el('textarea');t.value=text;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';
+    document.body.appendChild(t);t.select();try{if(document.execCommand('copy'))ok()}catch(e){}document.body.removeChild(t)}
+  if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(text).then(ok,old);else old();
+}
+function ipBox(){var b=el('div','ipbox well');b.appendChild(el('span','ip',st.ip));
+  var c=el('button','chip','Copy');c.type='button';c.addEventListener('click',function(){copy(st.ip,c)});b.appendChild(c);return b}
+function spinner(text,big){var w=el('div','wait'+(big?' big':''));w.appendChild(el('span','spin'));w.appendChild(el('span',null,text));return w}
+function field(label,id,type,value){var f=el('label','field',label),i=el('input');i.id=id;i.type=type;i.value=value||'';
+  i.setAttribute('autocomplete','off');i.setAttribute('autocapitalize','off');i.setAttribute('autocorrect','off');i.spellcheck=false;
+  f.appendChild(i);return f}
+function showPass(){var c=el('label','check'),i=el('input');i.type='checkbox';
+  i.addEventListener('change',function(){$('pw').type=i.checked?'text':'password'});c.appendChild(i);c.appendChild(document.createTextNode('Show password'));return c}
+
+// ---- views
+function show(v){view=v;
+  if(v==='pick'&&st&&nets===null&&!scanWant){if(st.scan.done)fetchNets();else startScan()}
+  render();
+}
+function frame(prog,title,say){$('prog').textContent=prog||'';$('title').textContent=title;$('say').textContent=say||'';
+  $('body').textContent='';$('btns').textContent='';var a=$('alert');a.hidden=!err;a.textContent=err}
+function render(){
+  var B=$('body'),N=$('btns');
+  led();
+  if(view==='load'){
+    frame('',fails>1?'Can\u2019t reach the module':'Loading\u2026',fails>1?'Make sure your phone is connected to the module\u2019s Wi-Fi network. This page keeps trying.':'');
+    B.appendChild(spinner('Waiting for the module\u2026'));return;
+  }
+  if(view==='status'){
+    if(st.conn){
+      frame('','Connected','The module is on your Wi-Fi.');
+      var r=el('div','rows');r.appendChild(row('Network',st.ssid));
+      var sig=el('span');sig.appendChild(bars(st.rssi));sig.appendChild(document.createTextNode(' '+st.rssi+' dBm'));r.appendChild(row('Signal',sig));
+      r.appendChild(row('Name',st.host+'.local'));B.appendChild(ipBox());B.appendChild(r);
+      N.appendChild(button('Change Wi-Fi','btn',function(){err='';show('pick')}));
+    }else{
+      frame('','Not connected',st.ssid?'Saved network: '+st.ssid+'. The module keeps trying to join it.':'No Wi-Fi network is set up yet.');
+      N.appendChild(button('Set up Wi-Fi','btn',function(){err='';show('pick')}));
+    }
+    var d=el('a','btn sec','Diagnostics');d.href='/diag';N.appendChild(d);return;
+  }
+  if(view==='pick'){
+    frame('Step 1 of 3','Choose your network','Only 2.4 GHz networks work.');
+    var busy=scanWant||nets===null;
+    if(busy)B.appendChild(spinner('Looking for networks\u2026'));
+    else if(!nets.length)B.appendChild(el('p','say','No networks found. Move closer to the router, or type the name with \u201cOther network\u201d.'));
+    else{var L=el('div','list');nets.forEach(function(n){
+      var b=el('button','net');b.type='button';b.appendChild(el('span','n',n.s));b.appendChild(bars(n.r));
+      if(n.l){var lk=el('span');lk.innerHTML=LOCK;b.appendChild(lk.firstChild)}
+      b.addEventListener('click',function(){err='';pick={s:n.s,l:n.l};if(n.l)show('pass');else connect(n.s,'')});L.appendChild(b)});
+      B.appendChild(L)}
+    var C=el('div','chips');var rf=button('Refresh','chip',function(){err='';startScan()});rf.disabled=busy;C.appendChild(rf);
+    C.appendChild(button('Other network\u2026','chip',function(){err='';pick={s:'',l:1,manual:true};show('other')}));
+    if(st&&st.conn)C.appendChild(button('Cancel','chip',function(){err='';show('status')}));
+    B.appendChild(C);return;
+  }
+  if(view==='pass'||view==='other'){
+    var other=view==='other';
+    frame('Step 2 of 3',other?'Other network':pick.s,other?'Type the network name and its password.':'Enter the Wi-Fi password.');
+    var f=el('form');f.setAttribute('novalidate','');
+    if(other)f.appendChild(field('Network name','ss','text',pick.s));
+    f.appendChild(field('Password','pw','password',''));f.appendChild(showPass());
+    if(!other&&st&&pick.s===st.ssid)f.appendChild(el('p','hint','Leave it empty to keep the saved password.'));
+    if(other)f.appendChild(el('p','hint','Leave the password empty for an open network.'));
+    var go=el('button','btn','Connect');go.type='submit';f.appendChild(go);
+    f.appendChild(button('Back','btn sec',function(){err='';show('pick')}));
+    f.addEventListener('submit',function(e){e.preventDefault();var s=other?$('ss').value:pick.s;
+      if(other)pick.s=s;if(!s.replace(/\s/g,'')){err='Type the network name.';show(view);return}connect(s,$('pw').value)});
+    B.appendChild(f);setTimeout(function(){var i=$(other?'ss':'pw');if(i)i.focus()},50);return;
+  }
+  if(view==='join'){
+    frame('Step 3 of 3','Connecting\u2026','');
+    B.appendChild(spinner(join.sent?'Joining \u201c'+pick.s+'\u201d. This takes up to 30 seconds.':'Sending the settings\u2026',true));
+    if(fails>=2){var a=$('alert');a.hidden=false;a.textContent='Your phone left the '+(st?st.host:'module')+' network. Connect to it again (password tesyesp32). This page continues by itself.'}
+    return;
+  }
+  if(view==='done'){
+    if(join.res==='ok'){
+      frame('','Connected!','The module is now on \u201c'+pick.s+'\u201d.');
+      B.appendChild(ipBox());var r2=el('div','rows');r2.appendChild(row('Name',st.host+'.local'));B.appendChild(r2);
+      B.appendChild(el('p','hint','In Home Assistant, add the Tesy integration with this address. Reserve the address in your router so it stays the same.'));
+      if(st.ap)B.appendChild(el('p','hint','The '+st.host+' network closes in 5 minutes and your phone goes back to your own Wi-Fi.'));
+      N.appendChild(button('Done','btn',function(){err='';show('status')}));
+    }else{
+      var why={password:'The password seems wrong.',
+        notfound:'The module can\u2019t hear this network. Only 2.4 GHz works; move the router or the module closer.',
+        noanswer:'The router did not answer. Try again.',
+        restart:'The module restarted while connecting. Try again.',
+        timeout:'The module did not finish connecting. Try again.'}[join.res]||'Could not connect.';
+      frame('','Could not connect',why);
+      N.appendChild(button('Try again','btn',function(){err='';show(pick.manual?'other':(pick.l?'pass':'pick'))}));
+      N.appendChild(button('Choose another network','btn sec',function(){err='';nets=null;show('pick')}));
+    }
+  }
+}
+function led(){var k='';if(view==='join'||scanWant)k='move';else if(view==='done'&&join.res!=='ok')k='warn';else if(st&&st.conn)k='ok';
+  $('led').setAttribute('data-k',k)}
+function foot(){var f=$('foot');f.textContent='';f.appendChild(document.createTextNode(st.host+' \u00b7 firmware '+st.fw+' \u00b7 '));
+  var a=el('a',null,'Diagnostics');a.href='/diag';f.appendChild(a)}
+
+// ---- scan
+function startScan(){
+  if(!st)return;
+  scanWant=true;scanN0=st.scan.n;nets=null;render();
+  req('POST','/wifi/scan',{k:st.k},function(code){
+    if(code===403)refresh(function(){startScan()});
+    else if(code!==200){scanWant=false;err='No answer from the module. Try Refresh.';render()}
+  });
+}
+function fetchNets(){req('GET','/wifi/nets',null,function(code,d){
+  if(code===200&&d){nets=d.nets||[];scanWant=false}else if(!scanWant)nets=null;
+  if(view==='pick')render()})}
+function checkScan(){if(scanWant&&st.scan.n>scanN0)fetchNets()}
+
+// ---- join
+function connect(ssid,pass){
+  err='';join={seq:0,t0:Date.now(),k:st.k,sent:false,res:''};pick.s=ssid;show('join');
+  req('POST','/wifi',{k:st.k,ssid:ssid,pass:pass},function(code,d){
+    if(code===200&&d&&d.ok){join.seq=d.seq;join.sent=true;render();return}
+    var back=pick.manual?'other':(pick.l?'pass':'pick');
+    if(code===403){refresh(function(){err='The module restarted in the meantime. Tap Connect again.';show(back)});return}
+    err=code===400&&d&&d.err?d.err:'No answer from the module. Check that your phone is still on the '+st.host+' network and try again.';
+    show(back);
+  });
+}
+function checkJoin(){
+  if(!join.sent)return;
+  if(st.k!==join.k){finish('restart');return}
+  if(st.join.seq>=join.seq&&!st.join.busy){finish(st.join.res||'failed');return}
+  if(Date.now()-join.t0>90000){finish('timeout');return}
+  render();
+}
+function finish(res){join.res=res;join.sent=false;nets=null;show('done')}
+
+// ---- status polling
+function refresh(then){req('GET','/wifi/status',null,function(code,d){if(code===200&&d){st=d;fails=0}then()})}
+function delay(){return view==='join'||scanWant?1000:view==='pick'?2000:5000}
+function poll(){
+  if(active||q.length){timer=setTimeout(poll,400);return}
+  req('GET','/wifi/status',null,function(code,d){
+    if(code===200&&d){st=d;fails=0;document.title=st.host;$('host').textContent=st.host;foot();
+      if(view==='load')show(st.conn?'status':'pick');
+      else if(view==='status')render();
+      else if(view==='pick')checkScan();
+      else if(view==='join')checkJoin();
+      else led();
+    }else{fails++;if(view==='load'||view==='join')render()}
+    timer=setTimeout(poll,delay());
+  });
+}
+poll();
+})();
+</script>
+</body>
+</html>
