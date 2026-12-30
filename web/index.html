@@ -70,9 +70,9 @@ var LOCK='<svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="cu
 var st=null;            // last /wifi/status
 var view='load';        // load | status | pick | pass | other | join | done
 var fails=0, timer=null;
-var nets=null, scanWant=false, scanN0=-1;
+var nets=null, scanWant=false, scanN0=-1, scanT0=0;
 var pick=null;          // {s: ssid, l: 1 secured / 0 open, manual: true for "Other network"}
-var join={seq:0,t0:0,k:'',sent:false,res:''};
+var join={seq:0,t0:0,k:'',sent:false,res:'',viaAp:true};
 var err='';
 
 // ---- requests: one at a time, 8 s timeout, form-encoded POST
@@ -151,8 +151,9 @@ function render(){
   }
   if(view==='pick'){
     frame('Step 1 of 3','Choose your network','Only 2.4 GHz networks work.');
-    var busy=scanWant||nets===null;
+    var busy=scanWant||(nets===null&&!err);
     if(busy)B.appendChild(spinner('Looking for networks\u2026'));
+    else if(!nets)B.appendChild(el('p','say',''));
     else if(!nets.length)B.appendChild(el('p','say','No networks found. Move closer to the router, or type the name with \u201cOther network\u201d.'));
     else{var L=el('div','list');nets.forEach(function(n){
       var b=el('button','net');b.type='button';b.appendChild(el('span','n',n.s));b.appendChild(bars(n.r));
@@ -180,11 +181,19 @@ function render(){
   }
   if(view==='join'){
     frame('Step 3 of 3','Connecting\u2026','');
-    B.appendChild(spinner(join.sent?'Joining \u201c'+pick.s+'\u201d. This takes up to 30 seconds.':'Sending the settings\u2026',true));
-    if(fails>=2){var a=$('alert');a.hidden=false;a.textContent='Your phone left the '+(st?st.host:'module')+' network. Connect to it again (password tesyesp32). This page continues by itself.'}
+    var sp=spinner('',true);sp.lastChild.id='jt';B.appendChild(sp);updJoin();
     return;
   }
   if(view==='done'){
+    if(join.res==='lost'){
+      var url='http://'+st.host+'.local/';
+      frame('','Can\u2019t see the module',join.viaAp?
+        'Your phone is no longer on the '+st.host+' network. If it went back to your own Wi-Fi, the module may already be connected: open '+url+' or find \u201c'+st.host+'\u201d in your router\u2019s list of devices.':
+        'The module left this network to join \u201c'+pick.s+'\u201d. If that worked, open '+url+' or find \u201c'+st.host+'\u201d in your router\u2019s list of devices. If not, it opens its own network '+st.host+' within two minutes.');
+      var o=el('a','btn sec','Open '+st.host+'.local');o.href=url;N.appendChild(o);
+      B.appendChild(spinner('This page keeps checking.'));
+      return;
+    }
     if(join.res==='ok'){
       frame('','Connected!','The module is now on \u201c'+pick.s+'\u201d.');
       B.appendChild(ipBox());var r2=el('div','rows');r2.appendChild(row('Name',st.host+'.local'));B.appendChild(r2);
@@ -192,7 +201,7 @@ function render(){
       if(st.ap)B.appendChild(el('p','hint','The '+st.host+' network closes in 5 minutes and your phone goes back to your own Wi-Fi.'));
       N.appendChild(button('Done','btn',function(){err='';show('status')}));
     }else{
-      var why={password:'The password seems wrong.',
+      var why={password:'The password seems wrong, or the signal is too weak. Check the password and try again.',
         notfound:'The module can\u2019t hear this network. Only 2.4 GHz works; move the router or the module closer.',
         noanswer:'The router did not answer. Try again.',
         restart:'The module restarted while connecting. Try again.',
@@ -211,20 +220,20 @@ function foot(){var f=$('foot');f.textContent='';f.appendChild(document.createTe
 // ---- scan
 function startScan(){
   if(!st)return;
-  scanWant=true;scanN0=st.scan.n;nets=null;render();
+  scanWant=true;scanN0=st.scan.n;scanT0=Date.now();nets=null;render();
   req('POST','/wifi/scan',{k:st.k},function(code){
     if(code===403)refresh(function(){startScan()});
-    else if(code!==200){scanWant=false;err='No answer from the module. Try Refresh.';render()}
+    else if(code!==200){scanWant=false;err=code===409?'The module is busy. Tap Refresh in a moment.':'No answer from the module. Try Refresh.';render()}
   });
 }
 function fetchNets(){req('GET','/wifi/nets',null,function(code,d){
   if(code===200&&d){nets=d.nets||[];scanWant=false}else if(!scanWant)nets=null;
   if(view==='pick')render()})}
-function checkScan(){if(scanWant&&st.scan.n>scanN0)fetchNets()}
+function checkScan(){if(scanWant&&(st.scan.n>scanN0||Date.now()-scanT0>15000))fetchNets()}
 
 // ---- join
 function connect(ssid,pass){
-  err='';join={seq:0,t0:Date.now(),k:st.k,sent:false,res:''};pick.s=ssid;show('join');
+  err='';join={seq:0,t0:Date.now(),k:st.k,sent:false,res:'',viaAp:st.viaAp!==false};pick.s=ssid;show('join');
   req('POST','/wifi',{k:st.k,ssid:ssid,pass:pass},function(code,d){
     if(code===200&&d&&d.ok){join.seq=d.seq;join.sent=true;render();return}
     var back=pick.manual?'other':(pick.l?'pass':'pick');
@@ -237,10 +246,20 @@ function checkJoin(){
   if(!join.sent)return;
   if(st.k!==join.k){finish('restart');return}
   if(st.join.seq>=join.seq&&!st.join.busy){finish(st.join.res||'failed');return}
-  if(Date.now()-join.t0>90000){finish('timeout');return}
-  render();
+  if(join.res!=='lost'&&Date.now()-join.t0>90000){finish('timeout');return}
+  updJoin();
 }
 function finish(res){join.res=res;join.sent=false;nets=null;show('done')}
+function lost(){join.res='lost';nets=null;show('done')}  // join.sent stays: a later answer still gives the result
+function updJoin(){
+  var t=$('jt'),a=$('alert');if(view!=='join'||!t)return;
+  var away=fails>=2;
+  t.textContent=!join.sent?'Sending the settings\u2026':
+    away&&!join.viaAp?'The module is switching to \u201c'+pick.s+'\u201d and left this network. If it works, it shows up at http://'+st.host+'.local/ in a minute.':
+    'Joining \u201c'+pick.s+'\u201d. This can take up to a minute.';
+  a.hidden=!(away&&join.viaAp);
+  if(!a.hidden)a.textContent='Your phone left the '+st.host+' network. Connect to it again (password tesyesp32). This page continues by itself.';
+}
 
 // ---- status polling
 function refresh(then){req('GET','/wifi/status',null,function(code,d){if(code===200&&d){st=d;fails=0}then()})}
@@ -252,9 +271,12 @@ function poll(){
       if(view==='load')show(st.conn?'status':'pick');
       else if(view==='status')render();
       else if(view==='pick')checkScan();
-      else if(view==='join')checkJoin();
+      else if(view==='join'||(view==='done'&&join.res==='lost'))checkJoin();
       else led();
-    }else{fails++;if(view==='load'||view==='join')render()}
+    }else{fails++;
+      if(view==='load')render();
+      else if(view==='join'){if(join.sent&&Date.now()-join.t0>90000)lost();else updJoin()}
+    }
     timer=setTimeout(poll,delay());
   });
 }

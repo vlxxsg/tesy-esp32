@@ -962,11 +962,8 @@ static bool scanHome(uint8_t *bssid) {
 static void ledService();
 
 // One join attempt at the next TX power of the ladder. Keeps the bus, the web page and
-// the LED serviced while it waits.
-static bool joinHome(uint32_t timeoutMs) {
-  if (!cfgSsid.length()) return false;
-  joinSeq++;
-  joinBusy = true;
+// the LED serviced while it waits. Returns 1 connected, 2 network not heard, 3 failed.
+static int joinOnce(uint32_t timeoutMs) {
   uint8_t bssid[6];
   WiFi.disconnect(false);
   delay(100);
@@ -978,9 +975,7 @@ static bool joinHome(uint32_t timeoutMs) {
     static int notFoundSaves = 0;
     out("# Wi-Fi: '%s' not in range, not trying to join\n", cfgSsid.c_str());
     if (notFoundSaves++ < 10) saveLog();
-    joinState = 2;
-    joinBusy = false;
-    return false;
+    return 2;
   }
   wifi_power_t p = TXP[txpIdx];
   txpIdx = (txpIdx + 1) % N_TXP;
@@ -1002,18 +997,32 @@ static bool joinHome(uint32_t timeoutMs) {
     out("# Wi-Fi: attempt %u failed, status %d, last reason %u %s\n", (unsigned)joinAttempts,
         (int)WiFi.status(), wifiLastReason, reasonName(wifiLastReason));
     if (joinAttempts <= 40) saveLog();  // limit flash writes
-    joinState = 3;
-    joinBusy = false;
-    return false;
+    return 3;
   }
   joinedPower = p;
   WiFi.setSleep(false);
   out("# Wi-Fi: connected to '%s' at %.1f dBm, ip %s, rssi %d\n", cfgSsid.c_str(), p / 4.0,
       WiFi.localIP().toString().c_str(), WiFi.RSSI());
   saveLog();
-  joinState = 1;
+  return 1;
+}
+
+// One numbered join for the setup page: up to `tries` rungs of the TX-power ladder (new settings
+// and boot use all of them, as the first power often fails), stopping early when the network is
+// not heard at all. The result stays in joinState until the next call.
+static bool joinHome(uint32_t timeoutMs, size_t tries = 1) {
+  if (!cfgSsid.length()) return false;
+  joinSeq++;
+  joinBusy = true;
+  wifiLastReason = 0;  // the result must not show the reason of an older attempt
+  int r = 3;
+  for (size_t i = 0; i < tries; i++) {
+    r = joinOnce(timeoutMs);
+    if (r != 3) break;
+  }
+  joinState = r;
   joinBusy = false;
-  return true;
+  return r == 1;
 }
 
 static void serviceWifi() {
@@ -1031,7 +1040,7 @@ static void serviceWifi() {
     if (apOn && !apHeld() && WiFi.softAPgetStationNum() == 0) stopAp();
     if (joinRequested) {  // new settings while connected: switch networks
       joinRequested = false;
-      joinHome(15000);
+      joinHome(15000, N_TXP);
       lastJoinTry = millis();
     }
     return;
@@ -1042,8 +1051,9 @@ static void serviceWifi() {
   // the network is not in range at all
   uint32_t interval = apOn && WiFi.softAPgetStationNum() > 0 ? 300000 : scanFoundHome ? 30000 : 120000;
   if (joinRequested || millis() - lastJoinTry > interval) {
+    size_t tries = joinRequested ? N_TXP : 1;  // new settings: the whole ladder, like at boot
     joinRequested = false;
-    joinHome(15000);
+    joinHome(15000, tries);
     lastJoinTry = millis();
   }
 }
@@ -1242,6 +1252,7 @@ static void handleWifiStatus() {
              ",\"ssid\":" + jstr(cfgSsid) + ",\"conn\":" + (conn ? "true" : "false") +
              ",\"ip\":" + jstr(conn ? WiFi.localIP().toString() : String("")) +
              ",\"rssi\":" + String(conn ? WiFi.RSSI() : 0) + ",\"ap\":" + (apOn ? "true" : "false") +
+             ",\"viaAp\":" + (apOn && http.client().localIP() == WiFi.softAPIP() ? "true" : "false") +
              ",\"join\":{\"seq\":" + String(joinSeq) + ",\"busy\":" + (joinBusy ? "true" : "false") +
              ",\"res\":" + jstr(joinResultName(joinState, wifiLastReason)) + "}" +
              ",\"scan\":{\"busy\":" + (pending == "wscan" ? "true" : "false") +
@@ -1263,7 +1274,11 @@ static void handleWifiNets() {
 
 static void handleWifiScan() {
   if (!tokenOkJson()) return;
-  if (!pending.length()) pending = "wscan";  // runs in loop(); the page waits for scan.n to grow
+  if (pending.length() && pending != "wscan") {  // another action runs first
+    sendJson(409, "{\"ok\":false,\"err\":\"busy\"}");
+    return;
+  }
+  pending = "wscan";  // runs in loop(); the page waits for scan.n to grow
   sendJson(200, "{\"ok\":true}");
 }
 
@@ -1380,9 +1395,7 @@ static void startNetwork() {
   // keeps the radio scanning and silences our access point. serviceWifi() retries instead.
   WiFi.setAutoReconnect(false);
   // boot: up to 4 attempts, but stop early if the network is not in range at all
-  for (size_t i = 0; i < N_TXP && cfgSsid.length(); i++) {
-    if (joinHome(12000) || !scanFoundHome) break;
-  }
+  joinHome(12000, N_TXP);
   lastJoinTry = millis();
   if (!WiFi.isConnected()) {
     out("# Wi-Fi: could not join '%s' (last reason %u %s)\n", cfgSsid.c_str(), wifiLastReason,
