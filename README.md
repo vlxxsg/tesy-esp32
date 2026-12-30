@@ -65,8 +65,9 @@ To build from source, use [PlatformIO](https://platformio.org/): `pio run -e esp
 2. On your phone, join the Wi-Fi network **`tesy-esp32-XXXX`** (password **`tesyesp32`**).
    - XXXX is the end of the board's MAC address.
    - The setup page opens by itself. If it doesn't, open `http://192.168.4.1`.
-3. Pick your home network (2.4 GHz), enter its password, and tap **Save and connect**.
-4. The status page shows the IP address it got. Reserve that address in your router, so it stays the same.
+3. Pick your home network (2.4 GHz), enter its password, and tap **Connect**.
+4. The setup page shows the IP address it got. Reserve that address in your router, so it stays the same.
+   Later, `http://<device-ip>/` shows the Wi-Fi status; the diagnostics are at `http://<device-ip>/diag`.
 
 The setup network turns off once the module is on your Wi-Fi. It comes back by itself when the home
 network is gone for more than a minute. It also comes back for 10 minutes after a factory reset on the
@@ -98,11 +99,11 @@ by its IP address. For the tank temperatures, add a small REST sensor. Both are 
 | BelliSlimo EC (no Wi-Fi from the factory) | 2002 | 200216 | Double tank PWR Rev 1.7 | 2 | tested |
 
 On any other controller id the firmware starts **read-only**: it shows the data but changes no settings
-on the heater, and the API's set requests return `"api":"Error"`. The status page explains this and has a
+on the heater, and the API's set requests return `"api":"Error"`. The diagnostics page (`/diag`) explains this and has a
 button to allow writes at your own risk.
 
 **Other models: please [open an issue](https://github.com/vlxxsg/tesy-esp32/issues)** with the model
-name, the status page's controller id, and whether it worked.
+name, the controller id from the diagnostics page, and whether it worked.
 
 ## Updates
 - **Over Wi-Fi (keeps the settings):** download `tesy-esp32-<version>.ota.bin` from the releases and send
@@ -117,10 +118,10 @@ the original module first (`http://<old-module-ip>/api?name=pwc_t`, e.g. `"12345
 switch, connect to the new module's console (`telnet <device-ip>`) and type `pwc 1234567 234567`.
 
 ## Security
-- The default password `tesyesp32` is public, and the local API, status page and console (telnet, port
+- The default password `tesyesp32` is public, and the local API, web pages and console (telnet, port
   23) have no login, like the original module's local API.
 - Keep the module on a trusted home network. Don't forward its ports to the internet.
-- To use your own password, build with `-DTESY_PASSWORD=\"...\"`. The status page has no setting for it.
+- To use your own password, build with `-DTESY_PASSWORD=\"...\"`. The web pages have no setting for it.
 
 ## Troubleshooting
 - **The phone doesn't see `tesy-esp32-XXXX`.**
@@ -129,9 +130,9 @@ switch, connect to the new module's console (`telnet <device-ip>`) and type `pwc
     turns the socket's 5 V on and off.
   - If the LED is off, there is no power: check the wiring and measure the 5 V.
 - **Double-flashing LED.** The heater's controller doesn't answer. Check SDA/SCL (pins 3 and 4) and GND.
-- **It won't join my Wi-Fi.** Only 2.4 GHz networks work. The status page shows the last Wi-Fi error and
-  the signal level of your network.
-- **Writes are blocked.** The status page row "Writes to the controller" says why:
+- **It won't join my Wi-Fi.** Only 2.4 GHz networks work. The setup page says why it failed (wrong password, network
+  not heard); the diagnostics page shows the last Wi-Fi error and the signal level of your network.
+- **Writes are blocked.** The diagnostics page row "Writes to the controller" says why:
   - "untested controller": your controller is not on the tested list, see [Compatibility](#compatibility);
   - "read-only": the **Test** button was used. It stays read-only across restarts until you press **Run**.
 - **The heater isn't controlled after a restart.** The **Stop** button turns off "Take control at boot".
