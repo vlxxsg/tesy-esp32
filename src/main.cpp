@@ -11,8 +11,9 @@
 // controller, including the clock and the factory-reset acknowledgement.
 //
 // Console: TCP port 23 and USB serial; 'help' lists the commands.
-// Status page: http://IP/ . Without a home network the device opens its own access point
-// tesy-esp32-XXXX (password TESY_PASSWORD, http://192.168.4.1) with a Wi-Fi setup page.
+// Web: http://IP/ is the Wi-Fi setup wizard (web/index.html, embedded by tools/embed_web.py),
+// http://IP/diag the diagnostics. Without a home network the device opens its own access point
+// tesy-esp32-XXXX (password TESY_PASSWORD, http://192.168.4.1); phones open the wizard by themselves.
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -29,6 +30,7 @@
 
 #include "config.h"
 #include "tesy_logic.h"
+#include "web_pages_gz.h"  // generated from web/ by tools/embed_web.py
 
 static const char *FW = FW_VERSION;
 static const int PIN_SDA = 6;
@@ -866,6 +868,10 @@ static volatile bool wifiReasonNew = false;
 static int scanRssi = 0, scanChannel = 0;
 static bool scanFoundHome = false, scanDone = false;
 static uint32_t joinAttempts = 0;
+// for the setup page: every joinHome() call gets a number; its result stays until the next one
+static uint32_t joinSeq = 0, scanCount = 0;
+static bool joinBusy = false;
+static int joinState = 0;  // 0 none, 1 connected, 2 network not heard, 3 failed
 static String bootHistory;
 
 struct Net { String ssid; int rssi; int ch; bool open; };
@@ -940,6 +946,7 @@ static bool scanHome(uint8_t *bssid) {
     for (int b = a + 1; b < nNets; b++)
       if (nets[b].rssi > nets[a].rssi) std::swap(nets[a], nets[b]);
   scanDone = true;
+  scanCount++;
   scanFoundHome = best >= 0;
   if (scanFoundHome) {
     scanRssi = WiFi.RSSI(best);
@@ -958,6 +965,8 @@ static void ledService();
 // the LED serviced while it waits.
 static bool joinHome(uint32_t timeoutMs) {
   if (!cfgSsid.length()) return false;
+  joinSeq++;
+  joinBusy = true;
   uint8_t bssid[6];
   WiFi.disconnect(false);
   delay(100);
@@ -969,6 +978,8 @@ static bool joinHome(uint32_t timeoutMs) {
     static int notFoundSaves = 0;
     out("# Wi-Fi: '%s' not in range, not trying to join\n", cfgSsid.c_str());
     if (notFoundSaves++ < 10) saveLog();
+    joinState = 2;
+    joinBusy = false;
     return false;
   }
   wifi_power_t p = TXP[txpIdx];
@@ -991,6 +1002,8 @@ static bool joinHome(uint32_t timeoutMs) {
     out("# Wi-Fi: attempt %u failed, status %d, last reason %u %s\n", (unsigned)joinAttempts,
         (int)WiFi.status(), wifiLastReason, reasonName(wifiLastReason));
     if (joinAttempts <= 40) saveLog();  // limit flash writes
+    joinState = 3;
+    joinBusy = false;
     return false;
   }
   joinedPower = p;
@@ -998,6 +1011,8 @@ static bool joinHome(uint32_t timeoutMs) {
   out("# Wi-Fi: connected to '%s' at %.1f dBm, ip %s, rssi %d\n", cfgSsid.c_str(), p / 4.0,
       WiFi.localIP().toString().c_str(), WiFi.RSSI());
   saveLog();
+  joinState = 1;
+  joinBusy = false;
   return true;
 }
 
@@ -1099,11 +1114,11 @@ static String pending, lastAction;
 static String token;
 static const char *MODES[7] = {"0 manual", "1 P1", "2 P2", "3 P3", "4 eco", "5 eco comfort", "6 eco night"};
 
-static void handleRoot() {
+static void handleDiag() {
   String s;
   s.reserve(20000);
   s += head(pending.length() ? 4 : 15);
-  s += "<h1>" + host + " <small>" + String(FW) + "</small></h1>";
+  s += "<p><a href='/'>&larr; Wi-Fi setup</a></p><h1>" + host + " <small>" + String(FW) + "</small></h1>";
   if (pending.length()) s += "<p class=bad>Running: " + pending + " ... (the page refreshes by itself)</p>";
   if (lastAction.length()) s += "<p>Last action: " + esc(lastAction) + "</p>";
 
@@ -1174,7 +1189,7 @@ static void handleRoot() {
   row(s, "Last error", String(wifiLastReason) + " " + reasonName(wifiLastReason));
   row(s, "Access point", apOn ? esc(host) + " on (http://192.168.4.1), clients: " +
                                     String(WiFi.softAPgetStationNum()) : String("off"));
-  s += "</table><a class=b href='/wifi'>Set up Wi-Fi</a>";
+  s += "</table><a class=b href='/'>Set up Wi-Fi</a>";
 
   s += "<h2>System</h2><table>";
   row(s, "Uptime", String(millis() / 1000) + " s");
@@ -1188,35 +1203,6 @@ static void handleRoot() {
   http.send(200, "text/html; charset=utf-8", s);
 }
 
-static void handleWifiPage() {
-  if (!scanDone && !pending.length()) pending = "wscan";
-  String s;
-  s.reserve(8000);
-  s += head(pending == "wscan" ? 5 : 0);
-  s += "<h1>Connect " + host + " to your Wi-Fi</h1>";
-  if (pending == "wscan") s += "<p class=bad>Looking for networks... (a few seconds)</p>";
-  s += "<form method=post action='/wifi'><input type=hidden name=k value='" + token + "'><p>Pick your network (2.4 GHz only):</p>";
-  for (int i = 0; i < nNets; i++) {
-    String e = esc(nets[i].ssid);
-    s += "<label><input type=radio name=pick value='" + e +
-         "' onclick=\"document.getElementById('s').value=this.value\"" +
-         (nets[i].ssid == cfgSsid ? " checked" : "") + "> <b>" + e + "</b> (" + String(nets[i].rssi) +
-         " dBm, channel " + String(nets[i].ch) + (nets[i].open ? ", open" : "") + ")</label>";
-  }
-  if (scanDone && !nNets) s += "<p>No networks found.</p>";
-  s += "<p>Network name:<br><input type=text id=s name=ssid maxlength=32 value='" + esc(cfgSsid) +
-       "'></p><p>Password:<br><input type=password id=p name=pass maxlength=63>"
-       "<label><input type=checkbox onclick=\"var p=document.getElementById('p');"
-       "p.type=this.checked?'text':'password'\"> show password</label>"
-       "<small>Leave empty to keep the saved password of the same network.</small></p>"
-       "<button class=b type=submit>Save and connect</button></form>"
-       "<a class='b g' href='/act?k=" + token + "&do=wscan&back=wifi'>Refresh the list</a>"
-       "<a class='b g' href='/'>Back</a>"
-       "<p><small>Password of the " + esc(host) + " access point and of OTA updates: " +
-       String(shownPassword()) + "</small></p></body></html>";
-  http.send(200, "text/html; charset=utf-8", s);
-}
-
 static bool tokenOk(const char *back) {
   if (token.length() && http.arg("k") == token) return true;
   http.send(403, "text/html; charset=utf-8",
@@ -1225,15 +1211,69 @@ static bool tokenOk(const char *back) {
   return false;
 }
 
+// ---- setup wizard (web/index.html) and its JSON endpoints. None of them sends CORS headers:
+// /wifi/status carries the key, and other sites must not be able to read it.
+static String jstr(const String &v) {
+  std::string e;
+  jsonEscapeTo(v.c_str(), e);
+  return "\"" + String(e.c_str()) + "\"";
+}
+
+static void sendJson(int code, const String &j) {
+  http.sendHeader("Cache-Control", "no-cache, no-store");
+  http.send(code, "application/json", j);
+}
+
+static bool tokenOkJson() {
+  if (token.length() && http.arg("k") == token) return true;
+  sendJson(403, "{\"ok\":false,\"err\":\"expired\"}");
+  return false;
+}
+
+static void sendIndex() {
+  http.sendHeader("Content-Encoding", "gzip");
+  http.sendHeader("Cache-Control", "no-cache");
+  http.send_P(200, "text/html; charset=utf-8", (const char *)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
+}
+
+static void handleWifiStatus() {
+  bool conn = WiFi.isConnected();
+  String j = "{\"k\":" + jstr(token) + ",\"host\":" + jstr(host) + ",\"fw\":" + jstr(FW) +
+             ",\"ssid\":" + jstr(cfgSsid) + ",\"conn\":" + (conn ? "true" : "false") +
+             ",\"ip\":" + jstr(conn ? WiFi.localIP().toString() : String("")) +
+             ",\"rssi\":" + String(conn ? WiFi.RSSI() : 0) + ",\"ap\":" + (apOn ? "true" : "false") +
+             ",\"join\":{\"seq\":" + String(joinSeq) + ",\"busy\":" + (joinBusy ? "true" : "false") +
+             ",\"res\":" + jstr(joinResultName(joinState, wifiLastReason)) + "}" +
+             ",\"scan\":{\"busy\":" + (pending == "wscan" ? "true" : "false") +
+             ",\"done\":" + (scanDone ? "true" : "false") + ",\"n\":" + String(scanCount) + "}}";
+  sendJson(200, j);
+}
+
+static void handleWifiNets() {
+  String j = "{\"busy\":";
+  j += pending == "wscan" ? "true" : "false";
+  j += ",\"nets\":[";
+  for (int i = 0; i < nNets; i++) {
+    if (i) j += ',';
+    j += "{\"s\":" + jstr(nets[i].ssid) + ",\"r\":" + String(nets[i].rssi) + ",\"l\":" + (nets[i].open ? "0" : "1") + "}";
+  }
+  j += "]}";
+  sendJson(200, j);
+}
+
+static void handleWifiScan() {
+  if (!tokenOkJson()) return;
+  if (!pending.length()) pending = "wscan";  // runs in loop(); the page waits for scan.n to grow
+  sendJson(200, "{\"ok\":true}");
+}
+
 static void handleWifiSave() {
-  if (!tokenOk("/wifi")) return;
+  if (!tokenOkJson()) return;
   String ss = http.arg("ssid"), pw = http.arg("pass");
   String trimmed = ss;  // only for the emptiness check: spaces are valid in an SSID
   trimmed.trim();
   if (!trimmed.length() || ss.length() > 32 || pw.length() > 63 || (pw.length() && pw.length() < 8)) {
-    http.send(200, "text/html; charset=utf-8",
-              head(0) + "<p class=bad>Invalid network name or password (password: 8-63 characters).</p>"
-                        "<a class=b href='/wifi'>Back</a></body></html>");
+    sendJson(400, "{\"ok\":false,\"err\":\"Invalid network name or password (password: 8-63 characters).\"}");
     return;
   }
   if (!pw.length() && ss == cfgSsid) pw = cfgPass;
@@ -1244,17 +1284,11 @@ static void handleWifiSave() {
   out("# Wi-Fi settings changed: network '%s'\n", cfgSsid.c_str());
   joinRequested = true;
   if (apOn) openSetupAp(5);  // keep the access point so the result can be read
-  http.send(200, "text/html; charset=utf-8",
-            head(30) + "<h1>Saved</h1><p>Connecting to <b>" + esc(cfgSsid) +
-                "</b>... This page refreshes in 30 s.</p><p>When it works, the Wi-Fi section of the main "
-                "page shows the IP address. Use that address in Home Assistant. Your phone may drop off "
-                "the " + esc(host) + " network for a moment while the module moves to the router's "
-                "channel; just reconnect to it.</p>"
-                "<a class=b href='/'>Main page</a></body></html>");
+  sendJson(200, "{\"ok\":true,\"seq\":" + String(joinSeq + 1) + "}");
 }
 
 static void handleAct() {
-  if (!tokenOk("/")) return;
+  if (!tokenOk("/diag")) return;
   String a = http.arg("do");
   if (a == "addr") {
     long v = strtol(http.arg("a").c_str(), nullptr, 16);
@@ -1276,7 +1310,7 @@ static void handleAct() {
              a == "reboot") {
     pending = a;
   }
-  http.sendHeader("Location", http.arg("back") == "wifi" ? "/wifi" : "/");
+  http.sendHeader("Location", "/diag");
   http.send(303, "text/plain", "");
 }
 
@@ -1372,10 +1406,14 @@ static void startNetwork() {
   });
   ArduinoOTA.onProgress([](unsigned int, unsigned int) { feedLoopWDT(); });
   ArduinoOTA.begin();
-  http.on("/", handleRoot);
+  http.on("/", sendIndex);
+  http.on("/diag", handleDiag);
   http.on("/api", handleApi);
-  http.on("/wifi", HTTP_GET, handleWifiPage);
+  http.on("/wifi", HTTP_GET, sendIndex);
   http.on("/wifi", HTTP_POST, handleWifiSave);
+  http.on("/wifi/status", HTTP_GET, handleWifiStatus);
+  http.on("/wifi/nets", HTTP_GET, handleWifiNets);
+  http.on("/wifi/scan", HTTP_POST, handleWifiScan);
   http.on("/act", handleAct);
   http.onNotFound([]() {
     // captive portal: any other host name (phone connectivity checks) -> our page

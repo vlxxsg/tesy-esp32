@@ -102,3 +102,17 @@ inline void htmlEscapeTo(const char *in, std::string &out) {
     }
   }
 }
+
+// Result of the last Wi-Fi join attempt for the setup page. state: 0 none, 1 connected,
+// 2 network not heard in the scan, 3 failed (reason = the last disconnect reason).
+inline const char *joinResultName(int state, uint8_t reason) {
+  switch (state) {
+    case 0: return "";
+    case 1: return "ok";
+    case 2: return "notfound";
+    default: break;
+  }
+  if (reason == 15 || reason == 202 || reason == 204) return "password";
+  if (reason == 2) return "noanswer";
+  return "failed";
+}

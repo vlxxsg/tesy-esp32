@@ -8,4 +8,4 @@
 #define TESY_PASSWORD "tesyesp32"
 #endif
 
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.1.0"
