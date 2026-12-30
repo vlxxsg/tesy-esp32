@@ -5,3 +5,4 @@ __pycache__/
 .superpowers/
 *.bin
 site/firmware/
+src/web_pages_gz.h
